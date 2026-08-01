@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Corrector de transcripciones</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; }
+  h1 { font-size: 1.3rem; }
+  .files { display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+  .files label { display: block; font-size: 0.85rem; color: #555; }
+  audio { width: 100%; margin: 1rem 0; }
+  #transcript { border: 1px solid #ccc; padding: 1rem; border-radius: 6px; }
+  #transcript span.word { cursor: pointer; padding: 1px 2px; border-radius: 3px; }
+  #transcript span.word:hover { background: #ffe08a; }
+  #transcript span.word.playing { background: #ff9800; color: #fff; }
+  #corrected { width: 100%; min-height: 200px; font-family: inherit; font-size: 1rem; padding: 0.5rem; box-sizing: border-box; }
+  #youtube-ref { white-space: pre-wrap; background: #f6f6f6; border: 1px solid #ddd; padding: 1rem; border-radius: 6px; max-height: 300px; overflow-y: auto; font-size: 0.9rem; color: #444; }
+  button { padding: 0.5rem 1rem; cursor: pointer; }
+  details { margin: 1rem 0; }
+</style>
+</head>
+<body>
+<h1>Corrector de transcripciones (whisper vs YouTube)</h1>
+
+<div class="files">
+  <div>
+    <label>Audio (mp3/m4a)</label>
+    <input type="file" id="fileAudio" accept="audio/*">
+  </div>
+  <div>
+    <label>JSON de whisper (con --word_timestamps True)</label>
+    <input type="file" id="fileJson" accept=".json">
+  </div>
+  <div>
+    <label>Texto de YouTube (opcional, para comparar)</label>
+    <input type="file" id="fileYoutube" accept=".txt">
+  </div>
+</div>
+
+<audio id="player" controls></audio>
+
+<h2>Transcripción (click en una palabra para escucharla)</h2>
+<div id="transcript">Cargá el JSON de whisper para empezar.</div>
+
+<h2>Corregido (editable)</h2>
+<textarea id="corrected" placeholder="El texto corregido va apareciendo acá a medida que hacés doble click en una palabra del transcript para editarla, o pegá/escribí directo."></textarea>
+<div style="margin-top:0.5rem">
+  <button id="btnSyncFromTranscript">Copiar transcript completo acá</button>
+  <button id="btnDownload">Descargar corregido.txt</button>
+</div>
+
+<details>
+  <summary>Referencia: subtítulos de YouTube</summary>
+  <div id="youtube-ref">Cargá el .txt de YouTube para ver la comparación acá.</div>
+</details>
+
+<script>
+const player = document.getElementById('player');
+const fileAudio = document.getElementById('fileAudio');
+const fileJson = document.getElementById('fileJson');
+const fileYoutube = document.getElementById('fileYoutube');
+const transcriptEl = document.getElementById('transcript');
+const correctedEl = document.getElementById('corrected');
+const youtubeRef = document.getElementById('youtube-ref');
+
+fileAudio.addEventListener('change', () => {
+  const f = fileAudio.files[0];
+  if (f) player.src = URL.createObjectURL(f);
+});
+
+fileYoutube.addEventListener('change', () => {
+  const f = fileYoutube.files[0];
+  if (!f) return;
+  f.text().then(t => youtubeRef.textContent = t);
+});
+
+fileJson.addEventListener('change', () => {
+  const f = fileJson.files[0];
+  if (!f) return;
+  f.text().then(t => renderTranscript(JSON.parse(t)));
+});
+
+let words = [];
+
+function renderTranscript(data) {
+  words = [];
+  transcriptEl.innerHTML = '';
+  const segments = data.segments || [];
+  for (const seg of segments) {
+    const segWords = seg.words && seg.words.length ? seg.words : [{ word: seg.text, start: seg.start, end: seg.end }];
+    for (const w of segWords) {
+      const span = document.createElement('span');
+      span.className = 'word';
+      span.textContent = w.word;
+      span.dataset.start = w.start;
+      span.dataset.end = w.end;
+      span.title = `${w.start.toFixed(2)}s - ${w.end.toFixed(2)}s (click: escuchar, doble click: editar)`;
+      span.addEventListener('click', () => playWord(span));
+      span.addEventListener('dblclick', () => editWord(span));
+      transcriptEl.appendChild(span);
+      words.push(span);
+    }
+  }
+  if (!correctedEl.value.trim()) {
+    correctedEl.value = data.text ? data.text.trim() : '';
+  }
+}
+
+function playWord(span) {
+  words.forEach(w => w.classList.remove('playing'));
+  span.classList.add('playing');
+  const start = parseFloat(span.dataset.start);
+  const end = parseFloat(span.dataset.end);
+  player.currentTime = start;
+  player.play();
+  const stopAt = end + 0.3;
+  const check = () => {
+    if (player.currentTime >= stopAt || player.paused) {
+      player.pause();
+      span.classList.remove('playing');
+      player.removeEventListener('timeupdate', check);
+    }
+  };
+  player.addEventListener('timeupdate', check);
+}
+
+function editWord(span) {
+  const current = span.textContent;
+  const replacement = prompt('Corregir palabra:', current);
+  if (replacement !== null) span.textContent = replacement;
+}
+
+document.getElementById('btnSyncFromTranscript').addEventListener('click', () => {
+  correctedEl.value = words.map(w => w.textContent).join('').replace(/\s+/g, ' ').trim();
+});
+
+document.getElementById('btnDownload').addEventListener('click', () => {
+  const blob = new Blob([correctedEl.value], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'corregido.txt';
+  a.click();
+});
+</script>
+</body>
+</html>
